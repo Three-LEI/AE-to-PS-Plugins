@@ -8,6 +8,7 @@
 #include <map>
 #include <string>
 #include <type_traits>
+#include <vector>
 namespace psui {
 inline constexpr float filter_preview_extent = 360;
 
@@ -29,7 +30,13 @@ public:
   // Harness-only scaling, ignored unless an explicit test hook is installed.
   void test_scale(float scale);
   void close(bool accept);
-  bool preview(FilterRecord *, const std::uint8_t *rgb, int width, int height);
+  bool preview(FilterRecord *, const std::uint8_t *rgb, int width, int height,
+               const std::uint8_t *original = nullptr);
+  // Draw the preview comparison menu in the current layout row.
+  void preview_comparison();
+  // Scratch RGB buffer for dialogs that want an exact original-image composite.
+  // It is uploaded by preview() immediately and may be reused after each frame.
+  std::vector<std::uint8_t> &comparison_buffer();
   void image(float width, float height);
   bool image_view(PreviewView &, const ProxyImage &, const PreviewAdjustments & = {});
   // Opens the left child and configures its viewport. End it with ImGui::EndChild().

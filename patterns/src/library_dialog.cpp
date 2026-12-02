@@ -38,14 +38,14 @@ void update(psui::LibraryPanel& ui,Context& c){
   })){if(completed.image.valid()){c.last=std::move(completed.image);c.geometry=completed.geometry;c.input=*completed.input;c.display_dirty=true;}else c.error=filterBadParameters;}
  }catch(...){c.error=memFullErr;}
  if(!c.last.valid()||!c.display_dirty)return;
- c.background.prepare(c.host,c.geometry);const auto count=std::size_t(c.geometry.width)*c.geometry.height;c.display.resize(count*3);
+ c.background.prepare(c.host,c.geometry);const auto count=std::size_t(c.geometry.width)*c.geometry.height;c.display.resize(count*3);auto& original_display=ui.comparison_buffer();original_display.resize(count*3);
  for(std::size_t i=0;i<count;i++){
   std::array<float,4> before{},after{};for(int k=0;k<4;k++){before[k]=c.input.rgba[i*4+k];after[k]=c.preview?c.last.rgba[i*4+k]:before[k];}
   if(c.host->filterCase==filterCaseProtectedTransparencyNoSelection||c.host->filterCase==filterCaseProtectedTransparencyWithSelection)after[3]=before[3];
   if(!c.host->outTransparencyMask){for(int k=0;k<3;k++){before[k]*=before[3];after[k]*=after[3];}before[3]=after[3]=1;}
-  const auto color=c.background.pixel(int(i%c.geometry.width),int(i/c.geometry.width),before,after,c.input.selection.empty()?1:c.input.selection[i]);for(int k=0;k<3;k++)c.display[i*3+k]=color[k];
+  const auto color=c.background.pixel(int(i%c.geometry.width),int(i/c.geometry.width),before,after,c.input.selection.empty()?1:c.input.selection[i]);for(int k=0;k<3;k++)c.display[i*3+k]=color[k];const auto original=c.background.pixel(int(i%c.geometry.width),int(i/c.geometry.width),before,before,c.input.selection.empty()?1:c.input.selection[i]);for(int k=0;k<3;k++)original_display[i*3+k]=original[k];
  }
- if(!ui.preview(c.host,c.display.data(),c.geometry.width,c.geometry.height))c.error=memFullErr;c.display_dirty=false;
+ if(!ui.preview(c.host,c.display.data(),c.geometry.width,c.geometry.height,original_display.data()))c.error=memFullErr;c.display_dirty=false;
 }
 void draw(psui::LibraryPanel& ui,Context& c){
  ui.parameter_defaults(c.p, defaults_for_host(c.host));

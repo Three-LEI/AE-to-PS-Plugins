@@ -21,12 +21,12 @@ inline bool compose(psui::LibraryPanel& ui,FilterRecord* host,psui::PreviewView&
   auto* channel=host->documentInfo?host->documentInfo->selection:nullptr;if(channel&&!psui::host_read_preview_channel(host,channel,proxy,selection))selection_geometry=proxy;else selection.clear();
  }
  const bool locked=host->filterCase==filterCaseProtectedTransparencyNoSelection||host->filterCase==filterCaseProtectedTransparencyWithSelection;
- before_cache.prepare(source,proxy,!locked);background.prepare(host,proxy);display.resize(std::size_t(w)*h*3);
+ before_cache.prepare(source,proxy,!locked);background.prepare(host,proxy);display.resize(std::size_t(w)*h*3);auto& original_display=ui.comparison_buffer();original_display.resize(std::size_t(w)*h*3);
  for(int y=0;y<h;y++)for(int x=0;x<w;x++){
   const auto at=std::size_t(y)*w+x;auto before=before_cache.pixels[at],after=enabled&&last.valid()?area_pixel(last,mapping,roi.left+x*step,roi.top+y*step,step,!locked):before;
   if(locked)after[3]=before[3];if(!host->outTransparencyMask){for(int k=0;k<3;k++){before[k]*=before[3];after[k]*=after[3];}before[3]=after[3]=1;}
-  const auto color=background.pixel(x,y,before,after,selection.empty()?1:selection[at]);for(int k=0;k<3;k++)display[at*3+k]=color[k];
+  const auto color=background.pixel(x,y,before,after,selection.empty()?1:selection[at]);for(int k=0;k<3;k++)display[at*3+k]=color[k];const auto original=background.pixel(x,y,before,before,selection.empty()?1:selection[at]);for(int k=0;k<3;k++)original_display[at*3+k]=original[k];
  }
- if(!ui.preview(host,display.data(),w,h)){error=memFullErr;return false;}dirty=view.dirty=false;return true;
+ if(!ui.preview(host,display.data(),w,h,original_display.data())){error=memFullErr;return false;}dirty=view.dirty=false;return true;
 }
 }

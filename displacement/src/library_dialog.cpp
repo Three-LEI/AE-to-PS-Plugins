@@ -45,7 +45,7 @@ void update(psui::LibraryPanel& ui,Context& c){
  catch(...){c.error=memFullErr;return;}
  if(c.output.empty()||!c.display_dirty)return;
  const int pw=c.proxy.width,ph=c.proxy.height,step=c.proxy.step;const auto left=c.proxy.origin_x,top=c.proxy.origin_y;
- c.background.prepare(c.host,c.proxy);c.display.resize(std::size_t(pw)*ph*3);
+ c.background.prepare(c.host,c.proxy);c.display.resize(std::size_t(pw)*ph*3);auto& original_display=ui.comparison_buffer();original_display.resize(std::size_t(pw)*ph*3);
  for(int y=0;y<ph;++y)for(int x=0;x<pw;++x){
   const auto i=std::size_t(y)*pw+x;const double a=c.host->outTransparencyMask?std::clamp(double(c.output[i*4+3]),0.,1.):1.;
   const int bg=((x/8+y/8)&1)?156:200;
@@ -57,11 +57,17 @@ void update(psui::LibraryPanel& ui,Context& c){
    if(!c.host->outTransparencyMask)original[3]=processed[3]=1;
    const auto pixel=c.background.pixel(x,y,original,processed);
    for(int k=0;k<3;++k)c.display[i*3+k]=pixel[k];
+   const auto original_pixel=c.background.pixel(x,y,original,original);
+   for(int k=0;k<3;++k)original_display[i*3+k]=original_pixel[k];
    continue;
   }
   for(int k=0;k<3;++k)c.display[i*3+k]=std::uint8_t(std::lround(std::clamp(double(c.output[i*4+k]),0.,1.)*255*a+bg*(1-a)));
+  const int sx=std::clamp(int(std::lround((left+x*step-c.source.left)/c.source.step)),0,c.source.width-1);
+  const int sy=std::clamp(int(std::lround((top+y*step-c.source.top)/c.source.step)),0,c.source.height-1);
+  const auto si=(std::size_t(sy)*c.source.width+sx)*4;const double oa=c.host->outTransparencyMask?std::clamp(double(c.source.rgba[si+3]),0.,1.):1.;
+  for(int k=0;k<3;++k)original_display[i*3+k]=std::uint8_t(std::lround(std::clamp(double(c.source.rgba[si+k]),0.,1.)*255*oa+bg*(1-oa)));
  }
- if(!ui.preview(c.host,c.display.data(),pw,ph)){c.error=memFullErr;return;}
+ if(!ui.preview(c.host,c.display.data(),pw,ph,original_display.data())){c.error=memFullErr;return;}
  c.display_dirty=false;
 }
 void draw(psui::LibraryPanel& ui,Context& c){

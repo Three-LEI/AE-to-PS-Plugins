@@ -187,7 +187,7 @@ template<class Image>bool compose_spatial_preview(LibraryPanel& ui,FilterRecord*
   auto* channel=host->documentInfo?host->documentInfo->selection:nullptr;
   if(channel&&!host_read_preview_channel(host,channel,proxy,selection)){selection_geometry=proxy;if(approximate)*approximate=false;}else{selection.clear();if(approximate)*approximate=true;}
  }
- background.prepare(host,proxy);display.resize(std::size_t(w)*h*3);const bool effect=enabled&&last.valid();double source_step=1;if constexpr(requires{source.step;})source_step=source.step;const PreviewSpace original_space{double(source.left),double(source.top),source_step};
+ background.prepare(host,proxy);display.resize(std::size_t(w)*h*3);auto& original_display=ui.comparison_buffer();original_display.resize(std::size_t(w)*h*3);const bool effect=enabled&&last.valid();double source_step=1;if constexpr(requires{source.step;})source_step=source.step;const PreviewSpace original_space{double(source.left),double(source.top),source_step};
  const bool area_sampled=area_cache&&step>1;
  if(area_sampled)area_cache->prepare(source,original_space,proxy);
  const bool locked=host->filterCase==filterCaseProtectedTransparencyNoSelection||host->filterCase==filterCaseProtectedTransparencyWithSelection;
@@ -203,8 +203,9 @@ template<class Image>bool compose_spatial_preview(LibraryPanel& ui,FilterRecord*
   if(locked)after[3]=before[3];
   if(!host->outTransparencyMask){for(int k=0;k<3;k++){before[k]*=before[3];after[k]*=after[3];}before[3]=after[3]=1;}
   const auto color=background.pixel(x,y,before,after,selection.empty()?1:selection[at]);for(int k=0;k<3;k++)display[at*3+k]=color[k];
+  const auto original=background.pixel(x,y,before,before,selection.empty()?1:selection[at]);for(int k=0;k<3;k++)original_display[at*3+k]=original[k];
  }
- if(!ui.preview(host,display.data(),w,h)){error=memFullErr;return false;}display_dirty=view.dirty=false;return true;
+ if(!ui.preview(host,display.data(),w,h,original_display.data())){error=memFullErr;return false;}display_dirty=view.dirty=false;return true;
 }
 inline ProxyImage adaptive_geometry(const PreviewView& view,PreviewPass pass){
  const auto r=view.region();const int limit=pass.draft?std::min(pass.side,view.proxy_side()):view.proxy_side();

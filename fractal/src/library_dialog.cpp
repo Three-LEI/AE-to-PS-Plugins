@@ -166,6 +166,7 @@ void update(psui::LibraryPanel &ui, Context &c) {
   if(c.source.pixels.empty()||!c.display_dirty)return;
   auto &s=c.source;
   c.background.prepare(c.host,s);
+  auto &original_display=ui.comparison_buffer();original_display.resize(std::size_t(s.width)*s.height*3);
   for (int y = 0; y < s.height; ++y)
     for (int x = 0; x < s.width; ++x) {
       const auto i = static_cast<std::size_t>(y * s.width + x),
@@ -179,14 +180,20 @@ void update(psui::LibraryPanel &ui, Context &c) {
         if(c.preview){for(int k=0;k<3;++k)processed[k]=c.output[p+k]/255.f;if(c.fill_opacity)processed[3]=1;}
         const auto pixel=c.background.pixel(x,y,original,processed,mask/255.f);
         for(int k=0;k<3;++k)c.display[i*3+k]=pixel[k];
+        const auto original_pixel=c.background.pixel(x,y,original,original,mask/255.f);
+        for(int k=0;k<3;++k)original_display[i*3+k]=original_pixel[k];
         continue;
       }
-      for (int k = 0; k < 3; ++k)
+      for (int k = 0; k < 3; ++k) {
         c.display[i * 3 + k] =
             psui::preview_channel(s.pixels[p + k], c.output[p + k], alpha, mask,
                                   bg, c.preview, c.fill_opacity);
+        original_display[i * 3 + k] =
+            psui::preview_channel(s.pixels[p + k], s.pixels[p + k], alpha, mask,
+                                  bg, false, false);
+      }
     }
-  if (!ui.preview(c.host, c.display.data(), s.width, s.height)) {
+  if (!ui.preview(c.host, c.display.data(), s.width, s.height, original_display.data())) {
     c.error = memFullErr;
     ui.close(false);
   }

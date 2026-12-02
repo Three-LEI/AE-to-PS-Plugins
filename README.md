@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/assets/social-preview.jpg" alt="AE to PS · 41 款 Photoshop 原生滤镜与七种实渲示例" width="1280"></p>
+<p align="center"><img src="docs/assets/social-preview.jpg" alt="AE to PS · 41 款 Photoshop 原生滤镜与对比视图" width="1280"></p>
 
 # AE-to-PS-Plugins
 
@@ -6,14 +6,15 @@
 
 [English](README.en.md)
 
-**[下载 0.41 安装包](https://github.com/Three-LEI/AE-to-PS-Plugins/releases/download/v0.41/AE-to-PS-Plugins-0.41-Windows-x64.zip)** · [效果清单](docs/EFFECTS.md) · [参数窗口图集](docs/GALLERY.md)
+**[下载 0.42 安装包](https://github.com/Three-LEI/AE-to-PS-Plugins/releases/download/v0.42/AE-to-PS-Plugins-0.42-Windows-x64.zip)** · [效果清单](docs/EFFECTS.md) · [参数窗口图集](docs/GALLERY.md)
 
-## 0.41 更新
+## 0.42 更新
 
-- 41 款滤镜的右侧参数统一分组和对齐。窄窗中的长标签会自动换行。
-- 复选框直接切换效果开关。「全部重置」可恢复整套效果参数。
+- 41 款滤镜的预览新增「对比」下拉：复合视图、显示原图、垂直滑动对比和水平滑动对比。滑动模式下左/上为原图、右/下为效果，分界线可拖动。
+- 对比只在预览中生效，不改变缩略图尺寸、缩放/平移或智能滤镜参数；效果核心和参数协议不变。
+- 首图使用 Deep Glow 的真实前后对照，保留原有亮色宣传图风格。
 
-[发行说明](docs/RELEASE_0.41.md) · [预览操作](docs/ADAPTIVE_PREVIEW.md)
+[发行说明](docs/RELEASE_0.42.md) · [预览操作](docs/ADAPTIVE_PREVIEW.md)
 
 ## 安装与使用
 

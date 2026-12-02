@@ -56,16 +56,16 @@ void update(psui::LibraryPanel& ui,Context& c){
   auto* channel=c.host->documentInfo?c.host->documentInfo->selection:nullptr;
   if(channel&&!psui::host_read_preview_channel(c.host,channel,c.proxy,c.selection))c.selection_geometry=c.proxy;else c.selection.clear();
  }
- c.background.prepare(c.host,c.proxy);c.display.resize(std::size_t(w)*h*3);const auto& result=c.preview&&c.last.valid()?c.last:c.source;
+ c.background.prepare(c.host,c.proxy);c.display.resize(std::size_t(w)*h*3);auto& original_display=ui.comparison_buffer();original_display.resize(std::size_t(w)*h*3);const auto& result=c.preview&&c.last.valid()?c.last:c.source;
  for(int y=0;y<h;y++)for(int x=0;x<w;x++){
   const double docx=roi.left+(x+.5)*step,docy=roi.top+(y+.5)*step;
   auto before=psui::preview_pixel(c.source,docx-.5,docy-.5,psui::PreviewSpace{double(c.source.left),double(c.source.top),double(c.source.step)});
   auto after=psui::preview_pixel(result,docx-.5,docy-.5,psui::PreviewSpace{double(result.left),double(result.top),double(result.step)},c.host->filterCase!=filterCaseProtectedTransparencyNoSelection&&c.host->filterCase!=filterCaseProtectedTransparencyWithSelection);
   if(c.host->filterCase==filterCaseProtectedTransparencyNoSelection||c.host->filterCase==filterCaseProtectedTransparencyWithSelection)after[3]=before[3];
   if(!c.host->outTransparencyMask){for(int k=0;k<3;k++){before[k]*=before[3];after[k]*=after[3];}before[3]=after[3]=1;}
-  const auto color=c.background.pixel(x,y,before,after,c.selection.empty()?1:c.selection[std::size_t(y)*w+x]);for(int k=0;k<3;k++)c.display[(std::size_t(y)*w+x)*3+k]=color[k];
+  const auto color=c.background.pixel(x,y,before,after,c.selection.empty()?1:c.selection[std::size_t(y)*w+x]);for(int k=0;k<3;k++)c.display[(std::size_t(y)*w+x)*3+k]=color[k];const auto original_color=c.background.pixel(x,y,before,before,c.selection.empty()?1:c.selection[std::size_t(y)*w+x]);for(int k=0;k<3;k++)original_display[(std::size_t(y)*w+x)*3+k]=original_color[k];
  }
- if(!ui.preview(c.host,c.display.data(),w,h))c.error=memFullErr;c.display_dirty=c.view.dirty=false;
+ if(!ui.preview(c.host,c.display.data(),w,h,original_display.data()))c.error=memFullErr;c.display_dirty=c.view.dirty=false;
 }
 void draw(psui::LibraryPanel& ui,Context& c){
  const auto b=c.host->documentInfo->bounds;const auto factory=defaults(effect_kind,b.right-b.left,b.bottom-b.top,b.left,b.top);ui.parameter_defaults(c.p,factory);auto& p=c.p;bool changed=false;

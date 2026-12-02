@@ -229,6 +229,14 @@ struct LibraryPanel::Impl {
       return true;
     }
   } preview_bitmap;
+  PreviewBitmap original_bitmap;
+  ID3D11Texture2D *original_texture = nullptr;
+  ID3D11ShaderResourceView *original_view = nullptr;
+  int original_w = 0, original_h = 0;
+  int compare_mode = 0;
+  float compare_split = .5f;
+  bool compare_drag = false;
+  std::vector<std::uint8_t> compare_pixels;
   struct CachedImage {ID3D11ShaderResourceView* view=nullptr;int width=0,height=0;};
   std::map<std::string,CachedImage> cached_images;
   ID3D11BlendState *status_blend = nullptr;
@@ -288,6 +296,8 @@ struct LibraryPanel::Impl {
     for(auto& [key,image]:cached_images)release(image.view);
     release(status_shader);
     release(status_blend);
+    release(original_view);
+    release(original_texture);
     release(view);
     release(texture);
     release(target);
@@ -610,7 +620,47 @@ bool LibraryPanel::check(const char *label, bool &value) {
       ImGui::Checkbox((text(label) + "###check").c_str(), &value);
   mark(label);
   ImGui::PopID();
+  if (std::strcmp(label, "预览 / Preview") == 0) {
+    ImGui::SameLine();
+    preview_comparison();
+  }
   return changed;
+}
+void LibraryPanel::preview_comparison() {
+  if (!impl->view || impl->image_w <= 0 || impl->image_h <= 0) return;
+  const float available = ImGui::GetContentRegionAvail().x;
+  if (available < 90 * scale()) return;
+  const char *choices[] = {
+      "复合视图 / Composite", "显示原图 / Original",
+      "滑动对比（垂直） / Split vertical",
+      "滑动对比（水平） / Split horizontal"};
+  const char *short_choices[] = {
+      "复合 / Composite", "原图 / Original",
+      "滑动·垂直 / Split V", "滑动·水平 / Split H"};
+  const int safe_mode = std::clamp(impl->compare_mode, 0, 3);
+  const auto compare_label = text("对比 / Compare") + ": " +
+                             text(short_choices[safe_mode]);
+  ImGui::PushID("preview-comparison");
+  ImGui::SetNextItemWidth(std::min(178 * scale(), available));
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4 * scale());
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {6 * scale(), 3 * scale()});
+  if (ImGui::BeginCombo("##compare", compare_label.c_str(),
+                        ImGuiComboFlags_HeightSmall)) {
+    for (int i = 0; i < 4; ++i) {
+      ImGui::PushID(i);
+      if (ImGui::Selectable((text(choices[i]) + "###compare-item").c_str(),
+                            safe_mode == i))
+        impl->compare_mode = i;
+      ImGui::PopID();
+    }
+    ImGui::EndCombo();
+  }
+  const auto a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+  items["preview.compare"] = {a.x, a.y, b.x, b.y};
+  items["preview.compare.mode"] = {float(impl->compare_mode), 0, 0, 0};
+  items["preview.compare.split"] = {impl->compare_split, 0, 0, 0};
+  ImGui::PopStyleVar(2);
+  ImGui::PopID();
 }
 bool LibraryPanel::section(const char *label, bool open) {
   const float s = scale();
@@ -733,71 +783,97 @@ bool LibraryPanel::choice(const char *label, int &value,
   return changed;
 }
 bool LibraryPanel::preview(FilterRecord *host, const std::uint8_t *rgb, int w,
-                           int h) {
+                           int h, const std::uint8_t *original) {
   if (!rgb || w <= 0 || h <= 0)
     return false;
-  const std::uint8_t *converted = nullptr;
-  auto &bitmap = impl->preview_bitmap;
-  if (host && host->displayPixels && bitmap.resize(w, h)) {
-    if (const auto dc = CreateCompatibleDC(nullptr)) {
-      const auto old = SelectObject(dc, bitmap.bitmap);
-      if (old && old != HGDI_ERROR) {
-        if (host_display_rgb(host, dc, {0, 0, w, h}, rgb, w, h)) {
-          GdiFlush();
-          converted = bitmap.pixels;
+  auto upload = [&](const std::uint8_t *source, int width, int height,
+                    Impl::PreviewBitmap &bitmap, ID3D11Texture2D *&texture,
+                    ID3D11ShaderResourceView *&view_ref, int &image_width,
+                    int &image_height) {
+    const std::uint8_t *pixels = source;
+    bool converted = false;
+    if (host && host->displayPixels && bitmap.resize(width, height)) {
+      if (const auto dc = CreateCompatibleDC(nullptr)) {
+        const auto old = SelectObject(dc, bitmap.bitmap);
+        if (old && old != HGDI_ERROR) {
+          if (host_display_rgb(host, dc, {0, 0, width, height}, source, width,
+                               height)) {
+            GdiFlush();
+            pixels = bitmap.pixels;
+            converted = true;
+          }
+          SelectObject(dc, old);
         }
-        SelectObject(dc, old);
+        DeleteDC(dc);
       }
-      DeleteDC(dc);
     }
-  }
-  if (w != impl->image_w || h != impl->image_h) {
-    D3D11_TEXTURE2D_DESC d{};
-    d.Width = w;
-    d.Height = h;
-    d.MipLevels = 1;
-    d.ArraySize = 1;
-    d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    d.SampleDesc.Count = 1;
-    d.Usage = D3D11_USAGE_DYNAMIC;
-    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-    ID3D11Texture2D *texture = nullptr;
-    ID3D11ShaderResourceView *view = nullptr;
-    if (FAILED(impl->device->CreateTexture2D(&d, nullptr, &texture)))
-      return false;
-    if (FAILED(
-            impl->device->CreateShaderResourceView(texture, nullptr, &view))) {
+    if (width != image_width || height != image_height) {
+      D3D11_TEXTURE2D_DESC d{};
+      d.Width = width;
+      d.Height = height;
+      d.MipLevels = 1;
+      d.ArraySize = 1;
+      d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+      d.SampleDesc.Count = 1;
+      d.Usage = D3D11_USAGE_DYNAMIC;
+      d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+      d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+      ID3D11Texture2D *next_texture = nullptr;
+      ID3D11ShaderResourceView *next_view = nullptr;
+      if (FAILED(impl->device->CreateTexture2D(&d, nullptr, &next_texture)))
+        return false;
+      if (FAILED(impl->device->CreateShaderResourceView(next_texture, nullptr,
+                                                        &next_view))) {
+        release(next_texture);
+        return false;
+      }
       release(texture);
+      release(view_ref);
+      texture = next_texture;
+      view_ref = next_view;
+      image_width = width;
+      image_height = height;
+    }
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(impl->context->Map(texture, 0, D3D11_MAP_WRITE_DISCARD, 0,
+                                  &mapped)))
       return false;
+    for (int y = 0; y < height; ++y) {
+      auto *row = reinterpret_cast<std::uint32_t *>(
+          static_cast<std::uint8_t *>(mapped.pData) +
+          std::size_t(y) * mapped.RowPitch);
+      if (converted) {
+        const auto *line = pixels + std::size_t(y) * width * 4;
+        for (int x = 0; x < width; ++x)
+          row[x] = line[x * 4 + 2] | (line[x * 4 + 1] << 8) |
+                   (line[x * 4] << 16) | 0xff000000U;
+      } else {
+        const auto *line = pixels + std::size_t(y) * width * 3;
+        for (int x = 0; x < width; ++x)
+          row[x] = line[x * 3] | (line[x * 3 + 1] << 8) |
+                   (line[x * 3 + 2] << 16) | 0xff000000U;
+      }
     }
-    release(impl->view);
-    release(impl->texture);
-    impl->texture = texture;
-    impl->view = view;
-    impl->image_w = w;
-    impl->image_h = h;
-  }
-  D3D11_MAPPED_SUBRESOURCE mapped{};
-  if (FAILED(impl->context->Map(impl->texture, 0, D3D11_MAP_WRITE_DISCARD, 0,
-                                &mapped)))
+    impl->context->Unmap(texture, 0);
+    return true;
+  };
+  if (!upload(rgb, w, h, impl->preview_bitmap, impl->texture, impl->view,
+              impl->image_w, impl->image_h))
     return false;
-  for (int y = 0; y < h; ++y) {
-    auto *row = reinterpret_cast<std::uint32_t *>(
-        static_cast<std::uint8_t *>(mapped.pData) + std::size_t(y) * mapped.RowPitch);
-    if (converted) {
-      const auto *source = converted + std::size_t(y) * w * 4;
-      for (int x = 0; x < w; ++x)
-        row[x] = source[x * 4 + 2] | (source[x * 4 + 1] << 8) | (source[x * 4] << 16) | 0xff000000U;
-    } else {
-      const auto *source = rgb + std::size_t(y) * w * 3;
-      for (int x = 0; x < w; ++x)
-        row[x] = source[x * 3] | (source[x * 3 + 1] << 8) | (source[x * 3 + 2] << 16) | 0xff000000U;
-    }
+  impl->color_sampler.pixels(rgb, w, h);
+  if (original) {
+    if (!upload(original, w, h, impl->original_bitmap, impl->original_texture,
+                impl->original_view, impl->original_w, impl->original_h))
+      return false;
+  } else {
+    release(impl->original_view);
+    release(impl->original_texture);
+    impl->original_w = impl->original_h = 0;
   }
-  impl->context->Unmap(impl->texture, 0);
-  impl->color_sampler.pixels(rgb,w,h);
   return true;
+}
+std::vector<std::uint8_t> &LibraryPanel::comparison_buffer() {
+  return impl->compare_pixels;
 }
 bool LibraryPanel::cached_image(const char* key,const std::uint8_t* rgba,int width,int height,ImVec2 minimum,ImVec2 maximum){
  if(!key||!rgba||width<=0||height<=0||width>2048||height>2048)return false;
@@ -992,9 +1068,17 @@ bool LibraryPanel::image_view(PreviewView &v, const ProxyImage &source, const Pr
   const ImVec2 end{a.x+v.width,a.y+v.height};
   const ImVec2 mid{a.x+v.width*.5f,a.y+v.height*.5f};
   const bool image_ready = impl->view && source.width > 0 && source.height > 0;
+  const bool original_ready = impl->original_view && impl->image_w > 0 &&
+                              impl->original_w == impl->image_w &&
+                              impl->original_h == impl->image_h;
+  const bool split_vertical = impl->compare_mode == 2 && original_ready;
+  const bool split_horizontal = impl->compare_mode == 3 && original_ready;
+  const bool split = split_vertical || split_horizontal;
+  const bool show_original = impl->compare_mode == 1 && original_ready;
   const auto controls = adjustments.controls();
   impl->has_adjustments = !controls.empty();
-  const bool show = image_ready && impl->show_adjustments && impl->has_adjustments;
+  const bool show = image_ready && impl->show_adjustments && impl->has_adjustments &&
+                    impl->compare_mode == 0;
   const AdjustmentLayout layout{a, end, mid, shown, scale()};
   const ImVec2 mouse = ImGui::GetMousePos();
   auto& drag = impl->adjustment_drag;
@@ -1003,6 +1087,21 @@ bool LibraryPanel::image_view(PreviewView &v, const ProxyImage &source, const Pr
   const bool clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
   const bool released = ImGui::IsItemDeactivated() && ImGui::IsMouseReleased(ImGuiMouseButton_Left);
   if (!active && !released) drag = {};
+  const float split_x = a.x + std::clamp(impl->compare_split, .02f, .98f) * v.width;
+  const float split_y = a.y + std::clamp(impl->compare_split, .02f, .98f) * v.height;
+  const bool split_near = split && image_ready && hovered && !picking_color() &&
+      (split_vertical ? std::abs(mouse.x - split_x) <= 8 * scale()
+                      : std::abs(mouse.y - split_y) <= 8 * scale());
+  if (split_near && clicked) impl->compare_drag = true;
+  if (impl->compare_drag && pressed) {
+    impl->compare_split = std::clamp(
+        split_vertical ? (mouse.x - a.x) / std::max(1.f, v.width)
+                       : (mouse.y - a.y) / std::max(1.f, v.height),
+        .02f, .98f);
+  } else if (!pressed) {
+    impl->compare_drag = false;
+  }
+  const bool split_active = split_near || impl->compare_drag;
   int hot = -1, held = -1;
   float distance = FLT_MAX;
   bool changed = false;
@@ -1013,7 +1112,7 @@ bool LibraryPanel::image_view(PreviewView &v, const ProxyImage &source, const Pr
       const auto& control = controls[i];
       const auto& placement = placements[i];
       if (drag.id == ImGui::GetID(control.label)) held = i;
-      if (!placement.visible || !hovered || picking_color() || (pressed && !clicked)) continue;
+      if (!placement.visible || !hovered || split_active || picking_color() || (pressed && !clicked)) continue;
       const float next = distance_squared(mouse, placement.marker);
       if (next > 100 * scale() * scale()) continue;
       if (next < distance) { hot = i; distance = next; }
@@ -1065,7 +1164,7 @@ bool LibraryPanel::image_view(PreviewView &v, const ProxyImage &source, const Pr
     if(test_hook&&!test_hook->native_wheel_input&&!ImGui::IsMouseDown(0)&&io.MouseWheel!=0)
       v.wheel(io.MouseWheel,io.MousePos.x-a.x,io.MousePos.y-a.y);
   }
-  if ((hovered || active) && !drag.owns_press && hot < 0 && !picking_color()) {
+  if ((hovered || active) && !drag.owns_press && hot < 0 && !picking_color() && !split_active) {
     if(v.limit_x()>0 || v.limit_y()>0) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
     if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0))v.recenter();
     else if(ImGui::IsItemActive() && ImGui::IsMouseDragging(0)) {
@@ -1073,6 +1172,12 @@ bool LibraryPanel::image_view(PreviewView &v, const ProxyImage &source, const Pr
     }
     if(ImGui::IsItemHovered() && !ImGui::IsMouseDown(0))
       ImGui::SetTooltip("%s",text("滚轮缩放；拖动平移；双击居中。 / Wheel to zoom; drag to pan; double-click to center.").c_str());
+  }
+  if (split_active) {
+    ImGui::SetMouseCursor(split_vertical ? ImGuiMouseCursor_ResizeEW
+                                         : ImGuiMouseCursor_ResizeNS);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+      ImGui::SetTooltip("%s", text("拖动对比线 / Drag the comparison line").c_str());
   }
   if (hot >= 0 || held >= 0) {
     const auto& control = controls[held >= 0 ? held : hot];
@@ -1100,10 +1205,40 @@ bool LibraryPanel::image_view(PreviewView &v, const ProxyImage &source, const Pr
       std::min(a.y + v.height,
                float(mid.y + (v.bounds.bottom - shown.center_y()) * z))};
   list->PushClipRect(clip_lo, clip_hi, true);
-  list->AddImage(reinterpret_cast<ImTextureID>(impl->view), lo, hi);
+  if (show_original) {
+    list->AddImage(reinterpret_cast<ImTextureID>(impl->original_view), lo, hi);
+  } else {
+    list->AddImage(reinterpret_cast<ImTextureID>(impl->view), lo, hi);
+    if (split) {
+      ImVec2 original_hi = clip_hi;
+      if (split_vertical)
+        original_hi.x = std::min(original_hi.x, split_x);
+      else
+        original_hi.y = std::min(original_hi.y, split_y);
+      if (original_hi.x > clip_lo.x && original_hi.y > clip_lo.y) {
+        list->PushClipRect(clip_lo, original_hi, true);
+        list->AddImage(reinterpret_cast<ImTextureID>(impl->original_view), lo, hi);
+        list->PopClipRect();
+      }
+    }
+  }
   list->PopClipRect();
   impl->color_sampler.geometry(lo,hi,clip_lo,clip_hi);
   border();
+  if (split) {
+    const ImVec2 line_start = split_vertical
+        ? ImVec2(split_x, clip_lo.y) : ImVec2(clip_lo.x, split_y);
+    const ImVec2 line_end = split_vertical
+        ? ImVec2(split_x, clip_hi.y) : ImVec2(clip_hi.x, split_y);
+    list->AddLine(line_start, line_end, IM_COL32(10, 12, 16, 190), 3 * scale());
+    list->AddLine(line_start, line_end, IM_COL32(255, 255, 255, 235), scale());
+    const ImVec2 handle{(line_start.x + line_end.x) * .5f,
+                        (line_start.y + line_end.y) * .5f};
+    list->AddCircleFilled(handle, 8 * scale(), IM_COL32(10, 12, 16, 210), 24);
+    list->AddCircleFilled(handle, 6 * scale(), IM_COL32(245, 247, 250, 245), 24);
+    list->AddCircle(handle, 6 * scale(), IM_COL32(10, 12, 16, 210), 24,
+                    std::max(1.f, scale()));
+  }
   if (test_hook) items["preview.adjustments"] = {float(controls.size()), show ? 1.f : 0.f, float(held), 0};
   if (show) {
     list->PushClipRect(a, end, true);
@@ -1399,6 +1534,7 @@ INT_PTR run_library_panel(HINSTANCE module, HWND owner, FilterRecord *host,
       (std::filesystem::path(windows) / L"Fonts/msyh.ttc").string();
   ImFontGlyphRangesBuilder glyph_builder;
   glyph_builder.AddText("全部重置 重置此参数");
+  glyph_builder.AddText("对比视图 复合 原图 滑动 垂直 水平 拖动对比线");
   glyph_builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
   glyph_builder.AddText("预览 确定 取消 重置 交换颜色 将黑色映射到 "
                         "将白色映射到 着色量 语言 跟随 关于 关闭 适合 缩放 "
